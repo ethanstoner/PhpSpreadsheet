@@ -50,6 +50,7 @@ Some earlier branches remain supported and security fixes are applied to them; i
 - Xlsx Writer keeps plot groups of the same type separate so that a chart with multiple bar groups no longer has duplicate settings in a single bar chart element. [Issue #3994](https://github.com/PHPOffice/PhpSpreadsheet/issues/3994) [PR #5248](https://github.com/PHPOffice/PhpSpreadsheet/pull/5248)
 - `SLOPE()`, `INTERCEPT()`, `FORECAST()`, `STEYX()`, `CORREL()`, `PEARSON()`, `RSQ()` and `COVAR()` no longer throw a `DivisionByZeroError` when all the x values or all the y values are equal. As in Excel, they return #DIV/0! when the x values are all equal (for `CORREL()`, `PEARSON()` and `RSQ()`, also when the y values are), and otherwise return the result, so `SLOPE()` of equal y values is 0.
 - Sheet names that are numerically equal, such as `1.1` and `1.10`, are no longer taken for the same sheet by `setLoadSheetsOnly()` and `Worksheet::setTitle()`. [PR #5260](https://github.com/PHPOffice/PhpSpreadsheet/pull/5260)
+- Xls Writer applies operators in the same order as Excel, so `=1+2^3` is no longer saved as `(1+2)^3` or `=-A1+B1` as `-(A1+B1)`, and no longer drops the rest of a formula after a leading text (`="a"&A1`), after `A1+1&"x"` or at the `%` in `A1%`.
 
 ## 2026-12-13 - 5.13.0
 

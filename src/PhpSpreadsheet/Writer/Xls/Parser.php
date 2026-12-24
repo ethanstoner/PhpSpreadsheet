@@ -988,6 +988,7 @@ class Parser
     private function advance(): void
     {
         $token = '';
+        $this->currentToken = ''; // stays empty at the end of the formula
         $i = $this->currentCharacter;
         $formula = mb_str_split($this->formula, 1, self::UTF8);
         $formula_length = count($formula);
@@ -1245,15 +1246,137 @@ class Parser
 
     /**
      * It parses an expression. It assumes the following rule:
-     * Expr -> Term [("+" | "-") Term]
-     *      -> "string"
-     *      -> "-" Term : Negative value
-     *      -> "+" Term : Positive value
-     *      -> Error code.
+     * Expr -> Sum ["&" Sum].
      *
      * @return mixed[] The parsed ptg'd tree on success
      */
     private function expression(): array
+    {
+        $result = $this->sum();
+        while ($this->currentToken === '&') {
+            $this->advance();
+            $result2 = $this->sum();
+            $result = $this->createTree('ptgConcat', $result, $result2);
+        }
+
+        return $result;
+    }
+
+    /**
+     * It parses a sum. It assumes the following rule:
+     * Sum -> Term [("+" | "-") Term].
+     *
+     * @return mixed[] The parsed ptg'd tree on success
+     */
+    private function sum(): array
+    {
+        $result = $this->term();
+        while ($this->currentToken === '+' || $this->currentToken === '-') {
+            $ptg = $this->currentToken === '+' ? 'ptgAdd' : 'ptgSub';
+            $this->advance();
+            $result2 = $this->term();
+            $result = $this->createTree($ptg, $result, $result2);
+        }
+
+        return $result;
+    }
+
+    /**
+     * This function just introduces a ptgParen element in the tree, so that Excel
+     * doesn't get confused when working with a parenthesized formula afterwards.
+     *
+     * @return mixed[] The parsed ptg'd tree
+     *
+     * @see fact()
+     */
+    private function parenthesizedExpression(): array
+    {
+        return $this->createTree('ptgParen', $this->condition(), '');
+    }
+
+    /**
+     * It parses a term. It assumes the following rule:
+     * Term -> Power [("*" | "/") Power].
+     *
+     * @return mixed[] The parsed ptg'd tree on success
+     */
+    private function term(): array
+    {
+        $result = $this->power();
+        while (
+            ($this->currentToken == '*')
+            || ($this->currentToken == '/')
+        ) {
+            if ($this->currentToken == '*') {
+                $this->advance();
+                $result2 = $this->power();
+                $result = $this->createTree('ptgMul', $result, $result2);
+            } else {
+                $this->advance();
+                $result2 = $this->power();
+                $result = $this->createTree('ptgDiv', $result, $result2);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * It parses a power. It assumes the following rule:
+     * Power -> Unary ["^" Unary].
+     *
+     * @return mixed[] The parsed ptg'd tree on success
+     */
+    private function power(): array
+    {
+        $result = $this->unary();
+        while ($this->currentToken === '^') {
+            $this->advance();
+            $result2 = $this->unary();
+            $result = $this->createTree('ptgPower', $result, $result2);
+        }
+
+        return $result;
+    }
+
+    /**
+     * It parses a signed value or a percentage. As in Excel, the sign is applied
+     * before "^", so that -2^2 is 4. It assumes the following rule:
+     * Unary -> ("-" | "+") Unary
+     *        | Fact ["%"].
+     *
+     * @return mixed[] The parsed ptg'd tree on success
+     */
+    private function unary(): array
+    {
+        if ($this->currentToken === '-' || $this->currentToken === '+') {
+            $ptg = $this->currentToken === '-' ? 'ptgUminus' : 'ptgUplus';
+            $this->advance();
+
+            return $this->createTree($ptg, $this->unary(), '');
+        }
+        $result = $this->fact();
+        while ($this->currentToken === '%') {
+            $this->advance();
+            $result = $this->createTree('ptgPercent', $result, '');
+        }
+
+        return $result;
+    }
+
+    /**
+     * It parses a factor. It assumes the following rule:
+     * Fact -> ( Cond )
+     *       | CellRef
+     *       | CellRange
+     *       | Number
+     *       | "string"
+     *       | Error code
+     *       | Function.
+     *
+     * @return mixed[] The parsed ptg'd tree on success
+     */
+    private function fact(): array
     {
         // If it's a string return a string node
         if (Preg::isMatch('/"([^"]|""){0,255}"/', $this->currentToken)) {
@@ -1276,100 +1399,6 @@ class Parser
 
             return $result;
         }
-        if ($this->currentToken == '-') { // negative value
-            // catch "-" Term
-            $this->advance();
-            $result2 = $this->expression();
-
-            return $this->createTree('ptgUminus', $result2, '');
-        } elseif ($this->currentToken == '+') { // positive value
-            // catch "+" Term
-            $this->advance();
-            $result2 = $this->expression();
-
-            return $this->createTree('ptgUplus', $result2, '');
-        }
-        $result = $this->term();
-        while ($this->currentToken === '&') {
-            $this->advance();
-            $result2 = $this->expression();
-            $result = $this->createTree('ptgConcat', $result, $result2);
-        }
-        while (
-            ($this->currentToken == '+')
-            || ($this->currentToken == '-')
-            || ($this->currentToken == '^')
-        ) {
-            if ($this->currentToken == '+') {
-                $this->advance();
-                $result2 = $this->term();
-                $result = $this->createTree('ptgAdd', $result, $result2);
-            } elseif ($this->currentToken == '-') {
-                $this->advance();
-                $result2 = $this->term();
-                $result = $this->createTree('ptgSub', $result, $result2);
-            } else {
-                $this->advance();
-                $result2 = $this->term();
-                $result = $this->createTree('ptgPower', $result, $result2);
-            }
-        }
-
-        return $result;
-    }
-
-    /**
-     * This function just introduces a ptgParen element in the tree, so that Excel
-     * doesn't get confused when working with a parenthesized formula afterwards.
-     *
-     * @return mixed[] The parsed ptg'd tree
-     *
-     * @see fact()
-     */
-    private function parenthesizedExpression(): array
-    {
-        return $this->createTree('ptgParen', $this->expression(), '');
-    }
-
-    /**
-     * It parses a term. It assumes the following rule:
-     * Term -> Fact [("*" | "/") Fact].
-     *
-     * @return mixed[] The parsed ptg'd tree on success
-     */
-    private function term(): array
-    {
-        $result = $this->fact();
-        while (
-            ($this->currentToken == '*')
-            || ($this->currentToken == '/')
-        ) {
-            if ($this->currentToken == '*') {
-                $this->advance();
-                $result2 = $this->fact();
-                $result = $this->createTree('ptgMul', $result, $result2);
-            } else {
-                $this->advance();
-                $result2 = $this->fact();
-                $result = $this->createTree('ptgDiv', $result, $result2);
-            }
-        }
-
-        return $result;
-    }
-
-    /**
-     * It parses a factor. It assumes the following rule:
-     * Fact -> ( Expr )
-     *       | CellRef
-     *       | CellRange
-     *       | Number
-     *       | Function.
-     *
-     * @return mixed[] The parsed ptg'd tree on success
-     */
-    private function fact(): array
-    {
         $currentToken = $this->currentToken;
         if ($currentToken === '(') {
             $this->advance(); // eat the "("
@@ -1453,13 +1482,8 @@ class Parser
             return $result;
         }
         if (is_numeric($this->currentToken)) {
-            // If it's a number or a percent
-            if ($this->lookAhead === '%') {
-                $result = $this->createTree('ptgPercent', $this->currentToken, '');
-                $this->advance(); // Skip the percentage operator once we've pre-built that tree
-            } else {
-                $result = $this->createTree($this->currentToken, '', '');
-            }
+            // If it's a number
+            $result = $this->createTree($this->currentToken, '', '');
             $this->advance();
 
             return $result;
